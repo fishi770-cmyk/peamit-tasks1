@@ -1,0 +1,1051 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>יומן משימות פעמית - תאריכים, לוח בקרה וסנכרון ענן</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Rubik', sans-serif;
+      background-color: #f3f4f6;
+    }
+    @keyframes micPulse {
+      0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65); }
+      70% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+    .mic-active {
+      animation: micPulse 1.2s infinite;
+      background-color: #fee2e2 !important;
+      border-color: #ef4444 !important;
+      color: #b91c1c !important;
+    }
+  </style>
+</head>
+<body class="text-gray-800 pb-16">
+
+  <!-- Login Screen (Firebase Auth) -->
+  <div id="authScreen" class="fixed inset-0 bg-blue-950/95 z-[100] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+      <div class="text-center">
+        <div class="text-3xl mb-1">📋</div>
+        <h1 class="text-xl font-bold text-blue-900">יומן משימות פעמית</h1>
+        <p class="text-xs text-gray-500 mt-1">התחבר עם המשתמש שלך כדי לסנכרן בין המחשב לטלפון</p>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">אימייל</label>
+          <input id="loginEmail" type="email" dir="ltr" placeholder="name@example.com"
+            class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">סיסמה</label>
+          <input id="loginPassword" type="password" dir="ltr" placeholder="••••••••"
+            onkeydown="if(event.key==='Enter'){event.preventDefault();window.handleLogin();}"
+            class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div id="authError" class="hidden text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg p-2 text-center font-medium"></div>
+        <button type="button" id="loginBtn" onclick="window.handleLogin()"
+          class="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-2.5 rounded-xl text-sm shadow transition">
+          התחבר למערכת
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="bg-blue-900 text-white shadow-md sticky top-0 z-20">
+    <div class="max-w-5xl mx-auto px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h1 class="text-base sm:text-xl font-bold flex items-center gap-2">
+          <span>📋</span> יומן משימות פעמית
+        </h1>
+        <p class="text-xs text-blue-200 flex items-center gap-1.5 mt-0.5 flex-wrap">
+          <span id="syncDot" class="inline-block w-2.5 h-2.5 rounded-full bg-yellow-400"></span>
+          <span id="syncStatus">מתחבר לענן...</span>
+          <span>|</span>
+          <span id="userEmailLabel" dir="ltr" class="opacity-90"></span>
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <button type="button" onclick="exportExcel()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow transition">
+          📥 ייצוא אקסל
+        </button>
+        <label class="bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow cursor-pointer transition">
+          📤 ייבוא אקסל
+          <input type="file" accept=".xlsx,.xls,.csv" onchange="importExcel(event)" class="hidden" />
+        </label>
+        <button type="button" onclick="window.handleLogout()" class="bg-blue-800 hover:bg-blue-700 text-xs px-2.5 py-1.5 rounded-lg border border-blue-600 transition">
+          🚪 התנתק
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification -->
+  <div id="toastMsg" class="hidden fixed bottom-4 left-4 right-4 max-w-md mx-auto z-50 rounded-xl px-4 py-3 text-xs font-bold text-white shadow-lg text-center"></div>
+
+  <main class="max-w-5xl mx-auto px-3 sm:px-4 mt-4 space-y-4">
+    <!-- Compact Add New Task Bar -->
+    <section class="bg-white rounded-xl shadow-xs border border-gray-200 px-3 py-2 space-y-1.5">
+      <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+        <div class="flex items-center gap-1 flex-1 min-w-[190px]">
+          <input
+            id="taskTitle"
+            type="text"
+            placeholder="משימה חדשה..."
+            onkeydown="if(event.key==='Enter'){event.preventDefault();addTask();}"
+            class="w-full h-8 border border-gray-300 rounded-lg px-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button
+            type="button"
+            onclick="dictateTo('taskTitle', this)"
+            title="הקלטה קולית למשימה"
+            class="h-8 w-8 shrink-0 bg-gray-100 hover:bg-blue-100 text-blue-700 border border-gray-300 rounded-lg text-sm flex items-center justify-center transition"
+          >
+            🎤
+          </button>
+        </div>
+
+        <select
+          id="taskPriority"
+          aria-label="עדיפות"
+          class="h-8 border border-gray-300 rounded-lg px-2 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0"
+        >
+          <option value="0">🔴 ע.0</option>
+          <option value="1" selected>🟠 ע.1</option>
+          <option value="2">🔵 ע.2</option>
+          <option value="3">⚪ ע.3</option>
+        </select>
+
+        <input
+          id="taskDueDate"
+          type="date"
+          title="תאריך טיפול"
+          class="h-8 border border-gray-300 rounded-lg px-2 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0"
+        />
+
+        <button
+          type="button"
+          onclick="addTask()"
+          class="h-8 bg-blue-700 hover:bg-blue-800 active:scale-95 text-white font-bold rounded-lg px-3.5 text-xs shadow-2xs transition shrink-0"
+        >
+          הוסף
+        </button>
+      </div>
+
+      <div class="flex items-center gap-1">
+        <input
+          id="taskNotes"
+          type="text"
+          placeholder="הערות / לקוח / מק״ט (אופציונלי)..."
+          onkeydown="if(event.key==='Enter'){event.preventDefault();addTask();}"
+          class="w-full h-7 border border-gray-200 rounded-lg px-2.5 text-xs bg-gray-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-400"
+        />
+        <button
+          type="button"
+          onclick="dictateTo('taskNotes', this)"
+          title="הקלטה קולית להערות"
+          class="h-7 w-8 shrink-0 bg-gray-100 hover:bg-blue-100 text-blue-700 border border-gray-300 rounded-lg text-xs flex items-center justify-center transition"
+        >
+          🎤
+        </button>
+      </div>
+    </section>
+
+    <!-- Dashboard by Treatment Date -->
+    <section class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-base font-bold text-blue-900 flex items-center gap-2">
+            <span>📊</span> לוח בקרה ליום טיפול:
+          </h2>
+          <input
+            id="viewDateInput"
+            type="date"
+            onchange="changeViewDate(this.value)"
+            class="border border-gray-300 rounded-lg px-2.5 py-1 text-xs font-bold text-blue-900 bg-blue-50"
+          />
+          <button
+            type="button"
+            onclick="resetViewDateToToday()"
+            class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-2 py-1 rounded-lg font-medium"
+          >
+            היום
+          </button>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <span class="bg-blue-50 text-blue-800 font-semibold px-2.5 py-1 rounded-lg border border-blue-200">
+            פתוחות ליום: <strong id="dayOpenTotal">0</strong>
+          </span>
+          <span class="bg-emerald-50 text-emerald-800 font-semibold px-2.5 py-1 rounded-lg border border-emerald-200">
+            הושלמו: <strong id="dayDoneTotal">0</strong>
+          </span>
+          <button
+            type="button"
+            id="clearFilterBtn"
+            onclick="setPriorityFilter(null)"
+            class="hidden bg-gray-800 text-white px-2.5 py-1 rounded-lg font-medium"
+          >
+            הצג הכל ✕
+          </button>
+        </div>
+      </div>
+      <div id="dashboardGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+    </section>
+
+    <!-- Fixed Recurring Tasks -->
+    <section class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-base font-bold text-blue-900 flex items-center gap-2">
+          <span>🔄</span> משימות שוטפות קבועות
+        </h2>
+        <span class="text-xs text-gray-500">לחיצה על "בוצע" מאפסת מונה ומעדכנת שעה</span>
+      </div>
+      <div id="fixedTasksGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+    </section>
+
+    <!-- Priority Grouped Tasks -->
+    <section class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-gray-100">
+        <h2 class="text-base font-bold text-blue-900 flex items-center gap-2">
+          <span>📌</span> משימות ליום <span id="activeDayTitle"></span> (<span id="openCount">0</span>)
+        </h2>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onclick="completeAllDayOpen()"
+            class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-semibold px-2.5 py-1.5 rounded-lg transition"
+          >
+            ✓ סיים משימות היום
+          </button>
+          <button
+            type="button"
+            onclick="deleteAllDayOpen()"
+            class="bg-red-50 hover:bg-red-100 text-red-700 border border-red-300 font-semibold px-2.5 py-1.5 rounded-lg transition"
+          >
+            🗑️ מחק / בטל משימות היום
+          </button>
+          <button
+            type="button"
+            onclick="toggleCompleted()"
+            class="text-blue-700 hover:underline font-medium px-2"
+          >
+            הושלמו (<span id="doneCount">0</span>)
+          </button>
+        </div>
+      </div>
+
+      <div id="prioritySections" class="space-y-4"></div>
+
+      <div id="completedSection" class="hidden mt-6 pt-4 border-t border-gray-200">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-xs font-bold text-gray-500">משימות שהושלמו</h3>
+          <button type="button" onclick="clearCompleted()" class="text-xs text-red-600 hover:underline">
+            נקה היסטוריית הושלמו
+          </button>
+        </div>
+        <div id="completedList" class="space-y-2 opacity-80"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Postpone Date Modal -->
+  <div id="postponeModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4">
+      <h3 class="text-base font-bold text-blue-900">📅 דחיית משימה ליום טיפול אחר</h3>
+      <p id="postponeTaskLabel" class="text-xs text-gray-700 font-semibold bg-gray-50 p-2.5 rounded-lg"></p>
+      <input type="hidden" id="postponeTaskId" />
+      <div>
+        <label class="block text-xs font-semibold text-gray-600 mb-1">בחר תאריך טיפול חדש</label>
+        <input id="postponeDateInput" type="date" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm" />
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        <button type="button" onclick="quickPostponeDays(1)" class="text-xs bg-blue-50 hover:bg-blue-100 text-blue-800 px-2.5 py-1.5 rounded-lg font-medium">+1 יום (מחר)</button>
+        <button type="button" onclick="quickPostponeDays(2)" class="text-xs bg-blue-50 hover:bg-blue-100 text-blue-800 px-2.5 py-1.5 rounded-lg font-medium">+2 ימים</button>
+        <button type="button" onclick="quickPostponeDays(7)" class="text-xs bg-blue-50 hover:bg-blue-100 text-blue-800 px-2.5 py-1.5 rounded-lg font-medium">+שבוע</button>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closePostponeModal()" class="px-4 py-2 text-xs font-semibold text-gray-600 bg-gray-100 rounded-xl">ביטול</button>
+        <button type="button" onclick="confirmPostpone()" class="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-xl">אשר תאריך</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Task Modal -->
+  <div id="editModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
+      <h3 class="text-base font-bold text-blue-900">✏️ עריכת משימה</h3>
+      <input type="hidden" id="editTaskId" />
+      <div>
+        <label class="block text-xs font-semibold text-gray-600 mb-1">תיאור המשימה</label>
+        <div class="flex gap-1.5">
+          <input id="editTaskTitle" type="text" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm" />
+          <button type="button" onclick="dictateTo('editTaskTitle', this)" class="bg-gray-100 hover:bg-blue-100 border border-gray-300 rounded-xl px-3 py-2">🎤</button>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-gray-600 mb-1">הערות / פרטים</label>
+        <div class="flex gap-1.5">
+          <input id="editTaskNotes" type="text" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm" />
+          <button type="button" onclick="dictateTo('editTaskNotes', this)" class="bg-gray-100 hover:bg-blue-100 border border-gray-300 rounded-xl px-3 py-2">🎤</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="block text-xs font-semibold text-gray-600 mb-1">עדיפות</label>
+          <select id="editTaskPriority" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm bg-white">
+            <option value="0">🔴 עדיפות 0 (דחוף)</option>
+            <option value="1">🟠 עדיפות 1 (גבוהה)</option>
+            <option value="2">🔵 עדיפות 2 (רגילה)</option>
+            <option value="3">⚪ עדיפות 3 (נמוכה)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-gray-600 mb-1">תאריך טיפול</label>
+          <input id="editTaskDueDate" type="date" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm bg-white" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeEditModal()" class="px-4 py-2 text-xs font-semibold text-gray-600 bg-gray-100 rounded-xl">ביטול</button>
+        <button type="button" onclick="saveEditTask()" class="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-xl">שמור שינויים</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div id="confirmModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4">
+      <h3 class="text-base font-bold text-gray-900">אישור פעולה</h3>
+      <p id="confirmText" class="text-xs text-gray-600 leading-relaxed"></p>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeConfirmModal()" class="px-4 py-2 text-xs font-semibold text-gray-600 bg-gray-100 rounded-xl">ביטול</button>
+        <button type="button" id="confirmOkBtn" class="px-4 py-2 text-xs font-semibold text-white bg-red-600 rounded-xl">אישור</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase SDK (Module) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+    import {
+      getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
+    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDhnf1Mt4NpFejj_xv2amW_zFUvtjRmBRw",
+      authDomain: "peamit-tasks.firebaseapp.com",
+      projectId: "peamit-tasks",
+      storageBucket: "peamit-tasks.firebasestorage.app",
+      messagingSenderId: "414685878478",
+      appId: "1:414685878478:web:24cc768c227526d91f189f"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let unsubTasks = null;
+    let unsubFixed = null;
+    let currentUser = null;
+
+    window.fb = {
+      async saveTasks(list) {
+        if (!currentUser) return;
+        const batch = writeBatch(db);
+        list.forEach(t => {
+          batch.set(doc(db, "tasks", t.id), {
+            ...t,
+            ownerUid: currentUser.uid
+          });
+        });
+        await batch.commit();
+      },
+      async deleteTasks(ids) {
+        if (!currentUser) return;
+        const batch = writeBatch(db);
+        ids.forEach(id => batch.delete(doc(db, "tasks", id)));
+        await batch.commit();
+      },
+      async saveFixed(item) {
+        if (!currentUser) return;
+        await setDoc(doc(db, "fixedTasks", item.id), {
+          id: item.id,
+          name: item.name,
+          lastDone: item.lastDone || null
+        });
+      }
+    };
+
+    window.handleLogin = async () => {
+      const email = document.getElementById('loginEmail').value.trim();
+      const pass = document.getElementById('loginPassword').value;
+      const errEl = document.getElementById('authError');
+      const btn = document.getElementById('loginBtn');
+      errEl.classList.add('hidden');
+      if (!email || !pass) {
+        errEl.textContent = 'נא להזין אימייל וסיסמה';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'מתחבר...';
+      try {
+        await signInWithEmailAndPassword(auth, email, pass);
+      } catch (e) {
+        errEl.textContent = 'שגיאת התחברות — בדוק אימייל וסיסמה';
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'התחבר למערכת';
+      }
+    };
+
+    window.handleLogout = async () => {
+      if (unsubTasks) { unsubTasks(); unsubTasks = null; }
+      if (unsubFixed) { unsubFixed(); unsubFixed = null; }
+      await signOut(auth);
+    };
+
+    onAuthStateChanged(auth, (user) => {
+      currentUser = user;
+      const authScreen = document.getElementById('authScreen');
+      const emailLabel = document.getElementById('userEmailLabel');
+
+      if (!user) {
+        authScreen.classList.remove('hidden');
+        emailLabel.textContent = '';
+        if (unsubTasks) { unsubTasks(); unsubTasks = null; }
+        if (unsubFixed) { unsubFixed(); unsubFixed = null; }
+        window.setSyncUI?.('מנותק', 'bg-red-500');
+        return;
+      }
+
+      authScreen.classList.add('hidden');
+      emailLabel.textContent = user.email || '';
+      window.setSyncUI?.('מתחבר ל-Firestore...', 'bg-yellow-400');
+
+      unsubTasks = onSnapshot(collection(db, "tasks"), (snap) => {
+        const list = [];
+        snap.forEach(d => {
+          const r = d.data();
+          list.push({
+            id: r.id || d.id,
+            title: r.title || '',
+            notes: r.notes || '',
+            priority: typeof r.priority === 'number' ? r.priority : (window.PRIO_RANK?.[r.priority] ?? 2),
+            openedDate: r.openedDate || window.todayYMD(),
+            dueDate: r.dueDate || window.todayYMD(),
+            createdAt: r.createdAt || Date.now(),
+            completed: !!r.completed,
+            completedAt: r.completedAt || null,
+            status: r.completed ? 'הושלמה' : (r.status || 'פתוחה')
+          });
+        });
+        window.applyCloudTasks(list);
+      }, (err) => {
+        console.error(err);
+        window.setSyncUI?.('שגיאת הרשאות Firestore', 'bg-red-500');
+      });
+
+      unsubFixed = onSnapshot(collection(db, "fixedTasks"), (snap) => {
+        const list = [];
+        snap.forEach(d => {
+          const r = d.data();
+          list.push({
+            id: r.id || d.id,
+            name: r.name || '',
+            lastDone: r.lastDone || null
+          });
+        });
+        window.applyCloudFixed(list);
+      });
+    });
+  </script>
+
+  <script>
+    const PRIO_NAMES = ['דחופה', 'גבוהה', 'רגילה', 'נמוכה'];
+    const PRIO_RANK = { 'דחופה': 0, 'גבוהה': 1, 'רגילה': 2, 'נמוכה': 3 };
+    window.PRIO_RANK = PRIO_RANK;
+
+    const DEFAULT_FIXED = [
+      { id: 'mail1', name: 'מייל 1', lastDone: null },
+      { id: 'calls', name: 'שיחות', lastDone: null },
+      { id: 'whatsapp', name: 'ואצאפ', lastDone: null },
+      { id: 'mail', name: 'מייל', lastDone: null }
+    ];
+
+    const ymdOf = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    function todayYMD() { return ymdOf(new Date()); }
+    window.todayYMD = todayYMD;
+
+    function fmtYMDToHeb(ymd) {
+      if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '';
+      const [y, m, d] = ymd.split('-');
+      return `${d}.${m}.${y}`;
+    }
+
+    function parseAnyDateToYMD(val) {
+      if (!val) return '';
+      if (val instanceof Date) return isNaN(val) ? '' : ymdOf(val);
+      if (typeof val === 'number' && val > 20000) {
+        const d = XLSX.SSF.parse_date_code(val);
+        return d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : '';
+      }
+      const s = String(val).trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+      const m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+      if (m) {
+        const yr = Number(m[3]);
+        if (yr <= 1900) return '';
+        return `${yr}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      }
+      const dt = new Date(s);
+      if (!isNaN(dt.getTime()) && dt.getFullYear() > 1900) return ymdOf(dt);
+      return '';
+    }
+
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+    function effectiveDueYMD(task) {
+      const tToday = todayYMD();
+      const rawDue = task.dueDate || tToday;
+      if (!task.completed && rawDue < tToday) return tToday;
+      return rawDue;
+    }
+
+    function wasRolledOver(task) {
+      return !task.completed && task.dueDate && task.dueDate < todayYMD();
+    }
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toastMsg');
+      el.textContent = msg;
+      el.className = `fixed bottom-4 left-4 right-4 max-w-md mx-auto z-50 rounded-xl px-4 py-3 text-xs font-bold text-white shadow-lg text-center ${isError ? 'bg-red-600' : 'bg-emerald-700'}`;
+      el.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 3500);
+    }
+
+    let confirmActionCallback = null;
+    function openConfirmModal(text, onConfirm) {
+      confirmActionCallback = onConfirm;
+      document.getElementById('confirmText').textContent = text;
+      document.getElementById('confirmModal').classList.remove('hidden');
+    }
+    function closeConfirmModal() {
+      confirmActionCallback = null;
+      document.getElementById('confirmModal').classList.add('hidden');
+    }
+    document.getElementById('confirmOkBtn').addEventListener('click', () => {
+      const fn = confirmActionCallback;
+      closeConfirmModal();
+      if (typeof fn === 'function') fn();
+    });
+
+    // ---------- state ----------
+    let viewDate = todayYMD();
+    let tasks = [];
+    let fixedTasks = DEFAULT_FIXED.map(f => ({ ...f }));
+    let showCompleted = false;
+    let priorityFilter = null;
+
+    function mergeFixed(list) {
+      const byId = new Map(list.map(f => [f.id, f]));
+      const merged = DEFAULT_FIXED.map(d => ({ ...d, ...(byId.get(d.id) || {}) }));
+      list.forEach(f => { if (!DEFAULT_FIXED.some(d => d.id === f.id)) merged.push(f); });
+      return merged;
+    }
+
+    function setSyncUI(status, colorClass) {
+      document.getElementById('syncStatus').textContent = status;
+      document.getElementById('syncDot').className = 'inline-block w-2.5 h-2.5 rounded-full ' + colorClass;
+    }
+    window.setSyncUI = setSyncUI;
+
+    window.applyCloudTasks = (list) => {
+      tasks = list;
+      render();
+      setSyncUI('מסונכרן בזמן אמת · ' + new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }), 'bg-emerald-400');
+    };
+
+    window.applyCloudFixed = (list) => {
+      fixedTasks = mergeFixed(list);
+      render();
+    };
+
+    // ---------- view controls ----------
+    function changeViewDate(val) {
+      if (val) { viewDate = val; render(); }
+    }
+    function resetViewDateToToday() {
+      viewDate = todayYMD();
+      document.getElementById('viewDateInput').value = viewDate;
+      render();
+    }
+
+    function setPriorityFilter(p) {
+      priorityFilter = (priorityFilter === p) ? null : p;
+      document.getElementById('clearFilterBtn').classList.toggle('hidden', priorityFilter === null);
+      render();
+      if (priorityFilter !== null) {
+        document.getElementById('prioritySections').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    // ---------- fixed recurring tasks ----------
+    async function markFixedDone(id) {
+      const f = fixedTasks.find(x => x.id === id);
+      if (!f) return;
+      f.lastDone = Date.now();
+      render();
+      try {
+        await window.fb.saveFixed(f);
+      } catch (e) {
+        showToast('שגיאה בשמירה לענן', true);
+      }
+    }
+
+    // ---------- tasks ----------
+    async function addTask() {
+      const titleEl = document.getElementById('taskTitle');
+      const notesEl = document.getElementById('taskNotes');
+      const prioEl = document.getElementById('taskPriority');
+      const dueEl = document.getElementById('taskDueDate');
+      const title = titleEl.value.trim();
+      if (!title) {
+        showToast('יש להזין תיאור משימה', true);
+        titleEl.focus();
+        return;
+      }
+      const now = Date.now();
+      const dueVal = dueEl.value || todayYMD();
+      const task = {
+        id: uid(),
+        title,
+        notes: notesEl.value.trim(),
+        priority: Number(prioEl.value),
+        openedDate: todayYMD(),
+        dueDate: dueVal,
+        createdAt: now,
+        completed: false,
+        completedAt: null,
+        status: 'פתוחה'
+      };
+      tasks.push(task);
+      titleEl.value = '';
+      notesEl.value = '';
+      dueEl.value = todayYMD();
+      render();
+      try {
+        await window.fb.saveTasks([task]);
+        showToast(`המשימה נוספה ליום ${fmtYMDToHeb(dueVal)}`);
+      } catch (e) {
+        showToast('שגיאה בשמירה לענן', true);
+      }
+    }
+
+    async function updateTasks(ids, changesFn) {
+      const set = new Set(ids);
+      const changed = [];
+      tasks = tasks.map(t => {
+        if (!set.has(t.id)) return t;
+        const n = { ...t, ...changesFn(t) };
+        changed.push(n);
+        return n;
+      });
+      render();
+      if (changed.length) {
+        try {
+          await window.fb.saveTasks(changed);
+        } catch (e) {
+          showToast('שגיאה בעדכון בענן', true);
+        }
+      }
+    }
+
+    async function removeTasks(ids) {
+      const set = new Set(ids);
+      tasks = tasks.filter(t => !set.has(t.id));
+      render();
+      try {
+        await window.fb.deleteTasks(ids);
+      } catch (e) {
+        showToast('שגיאה במחיקה בענן', true);
+      }
+    }
+
+    function toggleTaskDone(id) {
+      updateTasks([id], t => {
+        const nextDone = !t.completed;
+        return { completed: nextDone, completedAt: nextDone ? Date.now() : null, status: nextDone ? 'הושלמה' : 'פתוחה' };
+      });
+    }
+
+    function nextDaysYMD(days) { return ymdOf(new Date(Date.now() + days * 86400000)); }
+
+    function openPostponeModal(id) {
+      const t = tasks.find(x => x.id === id);
+      if (!t) return;
+      document.getElementById('postponeTaskId').value = t.id;
+      document.getElementById('postponeTaskLabel').textContent = `${t.title} (כיום לטיפול: ${fmtYMDToHeb(effectiveDueYMD(t))})`;
+      document.getElementById('postponeDateInput').value = nextDaysYMD(1);
+      document.getElementById('postponeModal').classList.remove('hidden');
+    }
+    function closePostponeModal() { document.getElementById('postponeModal').classList.add('hidden'); }
+    function quickPostponeDays(days) {
+      document.getElementById('postponeDateInput').value = nextDaysYMD(days);
+    }
+    function confirmPostpone() {
+      const id = document.getElementById('postponeTaskId').value;
+      const nextDue = document.getElementById('postponeDateInput').value;
+      if (!nextDue) return;
+      closePostponeModal();
+      updateTasks([id], () => ({ dueDate: nextDue }));
+      showToast(`המשימה נדחתה ל-${fmtYMDToHeb(nextDue)}`);
+    }
+
+    function completeAllDayOpen() {
+      const dayOpen = tasks.filter(t => !t.completed && effectiveDueYMD(t) === viewDate);
+      if (!dayOpen.length) return;
+      openConfirmModal(`לסמן את כל ${dayOpen.length} המשימות של יום ${fmtYMDToHeb(viewDate)} כהושלמו?`, () => {
+        const now = Date.now();
+        updateTasks(dayOpen.map(x => x.id), () => ({ completed: true, completedAt: now, status: 'הושלמה' }));
+      });
+    }
+
+    function deleteAllDayOpen() {
+      const dayOpen = tasks.filter(t => !t.completed && effectiveDueYMD(t) === viewDate);
+      if (!dayOpen.length) return;
+      openConfirmModal(`למחוק/לבטל בבת אחת את כל ${dayOpen.length} המשימות של יום ${fmtYMDToHeb(viewDate)}?`, () => {
+        removeTasks(dayOpen.map(x => x.id));
+      });
+    }
+
+    function clearCompleted() {
+      const done = tasks.filter(t => t.completed);
+      if (!done.length) { showToast('אין משימות שהושלמו', true); return; }
+      openConfirmModal('למחוק לצמיתות את כל המשימות שהושלמו?', () => {
+        removeTasks(done.map(t => t.id));
+      });
+    }
+
+    function changePriority(id, delta) {
+      updateTasks([id], t => ({ priority: Math.max(0, Math.min(3, t.priority + delta)) }));
+    }
+
+    function deleteTask(id) {
+      openConfirmModal('למחוק משימה זו?', () => removeTasks([id]));
+    }
+
+    function openEditModal(id) {
+      const t = tasks.find(x => x.id === id);
+      if (!t) return;
+      document.getElementById('editTaskId').value = t.id;
+      document.getElementById('editTaskTitle').value = t.title;
+      document.getElementById('editTaskNotes').value = t.notes || '';
+      document.getElementById('editTaskPriority').value = String(t.priority);
+      document.getElementById('editTaskDueDate').value = effectiveDueYMD(t);
+      document.getElementById('editModal').classList.remove('hidden');
+    }
+    function closeEditModal() { document.getElementById('editModal').classList.add('hidden'); }
+    function saveEditTask() {
+      const id = document.getElementById('editTaskId').value;
+      const title = document.getElementById('editTaskTitle').value.trim();
+      if (!title) return;
+      const notes = document.getElementById('editTaskNotes').value.trim();
+      const priority = Number(document.getElementById('editTaskPriority').value);
+      const dueDate = document.getElementById('editTaskDueDate').value || todayYMD();
+      closeEditModal();
+      updateTasks([id], () => ({ title, notes, priority, dueDate }));
+    }
+
+    function toggleCompleted() {
+      showCompleted = !showCompleted;
+      document.getElementById('completedSection').classList.toggle('hidden', !showCompleted);
+    }
+
+    // ---------- voice dictation ----------
+    function dictateTo(inputId, btn) {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast('הדפדפן אינו תומך בהכתבה קולית', true);
+        return;
+      }
+      const rec = new SpeechRec();
+      rec.lang = 'he-IL';
+      const orig = btn.textContent;
+      btn.textContent = '🔴';
+      btn.classList.add('mic-active');
+      rec.onresult = (e) => {
+        const text = e.results[0][0].transcript;
+        const input = document.getElementById(inputId);
+        input.value = input.value ? input.value + ' ' + text : text;
+      };
+      const reset = () => {
+        btn.textContent = orig;
+        btn.classList.remove('mic-active');
+      };
+      rec.onend = reset;
+      rec.onerror = reset;
+      rec.start();
+    }
+
+    // ---------- Excel ----------
+    function exportExcel() {
+      if (!tasks.length) { showToast('אין משימות לייצוא', true); return; }
+      const rows = [...tasks]
+        .sort((a, b) => (a.completed - b.completed) || (a.priority - b.priority) || (a.createdAt - b.createdAt))
+        .map(t => ({
+          'סטטוס': t.completed ? 'בוצע' : 'פתוח',
+          'עדיפות': t.priority,
+          'משימה': t.title,
+          'הערות': t.notes || '',
+          'תאריך פתיחה': fmtYMDToHeb(t.openedDate),
+          'תאריך טיפול': fmtYMDToHeb(effectiveDueYMD(t)),
+          'תאריך השלמה': t.completedAt ? new Date(t.completedAt).toLocaleString('he-IL') : '',
+          'מזהה': t.id
+        }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      ws['!cols'] = [{ wch: 8 }, { wch: 7 }, { wch: 40 }, { wch: 40 }, { wch: 12 }, { wch: 12 }, { wch: 18 }, { wch: 12 }];
+      ws['!views'] = [{ RTL: true }];
+      const wb = XLSX.utils.book_new();
+      wb.Workbook = { Views: [{ RTL: true }] };
+      XLSX.utils.book_append_sheet(wb, ws, 'משימות');
+      XLSX.writeFile(wb, 'מעקב_משימות_פעמית.xlsx');
+    }
+
+    async function importExcel(event) {
+      const file = event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+      try {
+        if (typeof XLSX === 'undefined') throw new Error('ספריית האקסל לא נטענה');
+        const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        let rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+
+        if (rows.length && !('משימה' in rows[0]) && !('נושא המשימה' in rows[0])) {
+          const rawGrid = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+          const headerRowIdx = rawGrid.findIndex(r => r.some(c => String(c).includes('נושא המשימה') || String(c).includes('משימה')));
+          if (headerRowIdx >= 0) {
+            const hdrs = rawGrid[headerRowIdx].map(h => String(h).trim());
+            rows = rawGrid.slice(headerRowIdx + 1)
+              .filter(r => r.some(c => String(c).trim() !== ''))
+              .map(r => {
+                const obj = {};
+                hdrs.forEach((h, i) => { if (h) obj[h] = r[i]; });
+                return obj;
+              });
+          }
+        }
+
+        const byId = new Map(tasks.map(t => [t.id, t]));
+        const imported = [];
+        const now = Date.now();
+        rows.forEach((r, idx) => {
+          const title = String(r['משימה'] || r['נושא המשימה'] || r['תיאור'] || r['Task'] || r['task'] || r['title'] || '').trim();
+          if (!title) return;
+
+          const prioRaw = r['עדיפות'] ?? r['תיעדוף'] ?? 1;
+          const prioNum = PRIO_RANK[String(prioRaw).trim()] ?? Number(prioRaw);
+          const prio = (String(prioRaw).trim() === '' || isNaN(prioNum)) ? 1 : Math.max(0, Math.min(3, Math.round(prioNum)));
+          const statusStr = String(r['סטטוס'] || '');
+          const done = statusStr.includes('בוצע') || statusStr.includes('הושלמה');
+
+          const openedYMD = parseAnyDateToYMD(r['תאריך יצירה'] || r['תאריך פתיחה']) || todayYMD();
+          const rawDue = parseAnyDateToYMD(r['תאריך טיפול'] || r['תאריך לטיפול']);
+          let dueYMD = rawDue || todayYMD();
+          if (!done && dueYMD < todayYMD()) dueYMD = todayYMD();
+
+          const id = String(r['מזהה'] || r['id'] || '').trim().slice(0, 64);
+          const existing = id ? byId.get(id) : null;
+
+          const notesParts = [];
+          const baseNotes = String(r['הערות'] || r['הערות / מק"ט'] || '').trim();
+          if (baseNotes) notesParts.push(baseNotes);
+          if (!existing && rawDue && rawDue !== dueYMD) notesParts.push(`לטיפול: ${fmtYMDToHeb(rawDue)}`);
+
+          const [oy, om, od] = openedYMD.split('-').map(Number);
+          const task = {
+            ...(existing || {}),
+            id: id || uid(),
+            title,
+            notes: notesParts.join(' | '),
+            priority: prio,
+            openedDate: existing ? existing.openedDate : openedYMD,
+            dueDate: dueYMD,
+            createdAt: existing ? existing.createdAt : new Date(oy, om - 1, od, 12).getTime() + idx,
+            completed: done,
+            completedAt: done ? (existing?.completedAt || now) : null,
+            status: done ? 'הושלמה' : (existing?.status === 'בטיפול' ? 'בטיפול' : 'פתוחה')
+          };
+          byId.set(task.id, task);
+          imported.push(task);
+        });
+
+        if (!imported.length) {
+          showToast('לא נמצאו שורות משימות תקינות בקובץ', true);
+          return;
+        }
+
+        await window.fb.saveTasks(imported);
+        showToast(`יובאו ${imported.length} משימות בהצלחה`);
+      } catch (err) {
+        console.error(err);
+        showToast('שגיאה בקריאת קובץ האקסל או בשמירה לענן', true);
+      }
+    }
+
+    // ---------- rendering ----------
+    function formatElapsed(ts) {
+      if (!ts) return 'טרם בוצע היום';
+      const diffMin = Math.floor((Date.now() - ts) / 60000);
+      const timeStr = new Date(ts).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+      if (diffMin < 1) return `${timeStr} (עכשיו)`;
+      if (diffMin < 60) return `${timeStr} (לפני ${diffMin} דק')`;
+      const hrs = Math.floor(diffMin / 60);
+      const mins = diffMin % 60;
+      return `${timeStr} (לפני ${hrs} שע' ו-${mins} דק')`;
+    }
+
+    const PRIO_META = [
+      { p: 0, title: 'עדיפות 0 — דחוף', dot: '🔴', cardCls: 'bg-red-50 border-red-300 text-red-900', headerCls: 'bg-red-100 text-red-900 border-red-300' },
+      { p: 1, title: 'עדיפות 1 — גבוהה', dot: '🟠', cardCls: 'bg-orange-50 border-orange-300 text-orange-900', headerCls: 'bg-orange-100 text-orange-900 border-orange-300' },
+      { p: 2, title: 'עדיפות 2 — רגילה', dot: '🔵', cardCls: 'bg-blue-50 border-blue-300 text-blue-900', headerCls: 'bg-blue-100 text-blue-900 border-blue-300' },
+      { p: 3, title: 'עדיפות 3 — נמוכה', dot: '⚪', cardCls: 'bg-gray-50 border-gray-300 text-gray-800', headerCls: 'bg-gray-100 text-gray-800 border-gray-300' }
+    ];
+
+    function render() {
+      const openTasks = tasks.filter(t => !t.completed);
+      const doneTasks = tasks.filter(t => t.completed);
+
+      const dayOpen = openTasks.filter(t => effectiveDueYMD(t) === viewDate);
+      const dayDone = doneTasks.filter(t => (t.dueDate || '') === viewDate || (!t.dueDate && t.completedAt));
+
+      document.getElementById('activeDayTitle').textContent = fmtYMDToHeb(viewDate);
+      document.getElementById('dayOpenTotal').textContent = dayOpen.length;
+      document.getElementById('dayDoneTotal').textContent = dayDone.length;
+
+      document.getElementById('dashboardGrid').innerHTML = PRIO_META.map(m => {
+        const countDay = dayOpen.filter(t => t.priority === m.p).length;
+        const countAll = openTasks.filter(t => t.priority === m.p).length;
+        const activeRing = priorityFilter === m.p ? 'ring-2 ring-blue-700 scale-[1.02]' : '';
+        return `
+          <button type="button" onclick="setPriorityFilter(${m.p})"
+            class="text-right rounded-xl border ${m.cardCls} ${activeRing} p-3 transition hover:shadow-sm">
+            <div class="text-xs font-bold flex items-center justify-between">
+              <span>${m.dot} עדיפות ${m.p}</span>
+              <span class="text-[11px] opacity-75">כל הפתוחות: ${countAll}</span>
+            </div>
+            <div class="mt-1.5 flex items-baseline gap-1.5">
+              <span class="text-2xl font-extrabold">${countDay}</span>
+              <span class="text-xs opacity-80">ליום ${fmtYMDToHeb(viewDate)}</span>
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      document.getElementById('fixedTasksGrid').innerHTML = fixedTasks.map(f => {
+        const diffMin = f.lastDone ? Math.floor((Date.now() - f.lastDone) / 60000) : 999;
+        const alertBorder = diffMin >= 120 ? 'border-amber-400 bg-amber-50' : 'border-gray-200 bg-gray-50';
+        return `
+          <div class="rounded-xl border ${alertBorder} p-3 flex flex-col justify-between gap-2">
+            <div>
+              <div class="font-bold text-gray-900 text-sm">${esc(f.name)}</div>
+              <div class="text-xs text-gray-600 mt-1">${formatElapsed(f.lastDone)}</div>
+            </div>
+            <button type="button" data-id="${esc(f.id)}" onclick="markFixedDone(this.dataset.id)"
+              class="w-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-1.5 rounded-lg transition">
+              ✓ בוצע עכשיו
+            </button>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('openCount').textContent = dayOpen.length;
+      document.getElementById('doneCount').textContent = doneTasks.length;
+
+      const groupsToShow = priorityFilter !== null ? PRIO_META.filter(m => m.p === priorityFilter) : PRIO_META;
+      document.getElementById('prioritySections').innerHTML = groupsToShow.map(m => {
+        const list = dayOpen
+          .filter(t => t.priority === m.p)
+          .sort((a, b) => a.createdAt - b.createdAt);
+
+        const itemsHtml = list.length === 0
+          ? `<div class="text-xs text-gray-400 py-3 px-3">אין משימות פתוחות בעדיפות זו ליום זה</div>`
+          : list.map(t => {
+              const id = esc(t.id);
+              const rolledBadge = wasRolledOver(t)
+                ? `<span class="bg-amber-100 text-amber-900 text-[10px] font-bold px-1.5 py-0.5 rounded">עבר מ-${fmtYMDToHeb(t.dueDate)}</span>`
+                : '';
+              return `
+                <div class="border-t border-gray-100 p-3 flex flex-wrap items-center justify-between gap-2 hover:bg-gray-50 transition">
+                  <div class="flex items-start gap-3 flex-1 min-w-[210px]">
+                    <input type="checkbox" data-id="${id}" onchange="toggleTaskDone(this.dataset.id)" class="mt-1 w-5 h-5 accent-blue-700 cursor-pointer" />
+                    <div>
+                      <div class="font-semibold text-sm text-gray-900 flex flex-wrap items-center gap-1.5">
+                        <span>${esc(t.title)}</span> ${rolledBadge}
+                      </div>
+                      ${t.notes ? `<div class="text-xs text-gray-600 mt-0.5">${esc(t.notes)}</div>` : ''}
+                      <div class="text-[11px] text-gray-500 mt-1 flex flex-wrap gap-3">
+                        <span>נפתח: <strong>${fmtYMDToHeb(t.openedDate)}</strong></span>
+                        <span>טיפול: <strong>${fmtYMDToHeb(effectiveDueYMD(t))}</strong></span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <button type="button" data-id="${id}" onclick="openPostponeModal(this.dataset.id)" title="דחה ליום טיפול אחר" class="px-2 py-1 text-xs bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg font-medium">📅 דחה</button>
+                    <button type="button" data-id="${id}" onclick="openEditModal(this.dataset.id)" title="ערוך" class="px-2 py-1 text-xs bg-gray-100 hover:bg-blue-100 rounded-lg">✏️</button>
+                    <button type="button" data-id="${id}" onclick="changePriority(this.dataset.id, -1)" title="העלה עדיפות" class="px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 rounded-lg">▲</button>
+                    <button type="button" data-id="${id}" onclick="changePriority(this.dataset.id, 1)" title="הורד עדיפות" class="px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 rounded-lg">▼</button>
+                    <button type="button" data-id="${id}" onclick="deleteTask(this.dataset.id)" title="מחק" class="px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded-lg">🗑️</button>
+                  </div>
+                </div>
+              `;
+            }).join('');
+
+        return `
+          <div class="border border-gray-200 rounded-xl overflow-hidden">
+            <div class="${m.headerCls} border-b px-3.5 py-2 flex items-center justify-between text-xs font-bold">
+              <span>${m.dot} ${m.title}</span>
+              <span>${list.length} משימות</span>
+            </div>
+            <div>${itemsHtml}</div>
+          </div>
+        `;
+      }).join('');
+
+      const sortedDone = [...doneTasks].sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
+      document.getElementById('completedList').innerHTML = sortedDone.map(t => `
+        <div class="border border-gray-200 rounded-xl p-2.5 flex items-center justify-between gap-2 bg-gray-50">
+          <div class="flex items-center gap-2.5">
+            <input type="checkbox" checked data-id="${esc(t.id)}" onchange="toggleTaskDone(this.dataset.id)" class="w-4 h-4 accent-emerald-600 cursor-pointer" />
+            <span class="text-sm line-through text-gray-500">${esc(t.title)}</span>
+          </div>
+          <button type="button" data-id="${esc(t.id)}" onclick="deleteTask(this.dataset.id)" class="text-xs text-red-500 hover:underline">מחק</button>
+        </div>
+      `).join('') || '<div class="text-xs text-gray-400">אין משימות שהושלמו</div>';
+    }
+
+    const MODALS = ['postponeModal', 'editModal', 'confirmModal'];
+    MODALS.forEach(id => document.getElementById(id).addEventListener('click', e => {
+      if (e.target.id === id) id === 'confirmModal' ? closeConfirmModal() : document.getElementById(id).classList.add('hidden');
+    }));
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { MODALS.forEach(id => document.getElementById(id).classList.add('hidden')); confirmActionCallback = null; }
+    });
+
+    // ---------- boot ----------
+    document.getElementById('viewDateInput').value = viewDate;
+    document.getElementById('taskDueDate').value = todayYMD();
+    render();
+    setInterval(render, 30000);
+  </script>
+</body>
+</html>
